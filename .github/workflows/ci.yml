@@ -67,6 +67,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ml4t/ecosystem
+          ref: 6a956c999a4e332f0d258cb474ffa841d74cd33e # dependency policy 0021
+          path: .ecosystem
+          persist-credentials: false
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -76,17 +85,19 @@ jobs:
       - name: Set up Python
         run: uv python install ${{ env.PYTHON_VERSION }}
 
-      - name: Export locked environments
-        run: |
-          uv export --locked --no-dev --no-emit-project --no-hashes \
-            --output-file "${{ runner.temp }}/core.txt"
-          uv export --locked --all-groups --no-emit-project --no-hashes \
-            --output-file "${{ runner.temp }}/complete.txt"
+      - name: Audit default and contributor dependencies
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          UV_PYTHON: ${{ env.PYTHON_VERSION }}
+        run: bash scripts/audit_dependencies.sh
 
-      - name: Audit locked environments
-        run: |
-          uv run pip-audit --requirement "${{ runner.temp }}/core.txt"
-          uv run pip-audit --requirement "${{ runner.temp }}/complete.txt"
+      - name: Retain unfiltered dependency reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-audits
+          path: ${{ runner.temp }}/audit/*.json
+          if-no-files-found: error
 
   qualify:
     name: Qualify (${{ matrix.os }}, Python ${{ matrix.python-version }})
