@@ -1,10 +1,7 @@
 name: Docs
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -51,7 +48,7 @@ jobs:
             --expected-commit "$ML4T_DOCS_COMMIT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: docs-${{ github.sha }}
+          name: preview-docs-${{ github.sha }}
           path: site/
           if-no-files-found: error
           retention-days: 14

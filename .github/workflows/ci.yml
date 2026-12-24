@@ -19,7 +19,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  classify:
+    runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.classify.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ml4t/ecosystem
+          ref: 19a357686bb16cd8b1c2ec7366582f5d47136f57
+          path: .ecosystem
+          persist-credentials: false
+
+      - id: classify
+        run: python3 .ecosystem/scripts/ci_policy.py classify
+
+  documentation:
+    uses: ./.github/workflows/docs.yml
+
   lint:
+    needs: classify
+    if: needs.classify.outputs.docs_only == 'false'
     name: Lint
     runs-on: ubuntu-latest
     steps:
@@ -43,6 +67,8 @@ jobs:
         run: uv run ruff format --check src/ tests/ scripts/
 
   typecheck:
+    needs: classify
+    if: needs.classify.outputs.docs_only == 'false'
     name: Type Check
     runs-on: ubuntu-latest
     steps:
@@ -63,10 +89,21 @@ jobs:
         run: uv run ty check
 
   security:
+    needs: classify
+    if: needs.classify.outputs.docs_only == 'false'
     name: Dependency Audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ml4t/ecosystem
+          ref: 6a956c999a4e332f0d258cb474ffa841d74cd33e # dependency policy 0021
+          path: .ecosystem
+          persist-credentials: false
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -76,27 +113,32 @@ jobs:
       - name: Set up Python
         run: uv python install ${{ env.PYTHON_VERSION }}
 
-      - name: Export locked environments
-        run: |
-          uv export --locked --no-dev --no-emit-project --no-hashes \
-            --output-file "${{ runner.temp }}/core.txt"
-          uv export --locked --all-groups --no-emit-project --no-hashes \
-            --output-file "${{ runner.temp }}/complete.txt"
+      - name: Audit default and contributor dependencies
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          UV_PYTHON: ${{ env.PYTHON_VERSION }}
+        run: bash scripts/audit_dependencies.sh
 
-      - name: Audit locked environments
-        run: |
-          uv run pip-audit --requirement "${{ runner.temp }}/core.txt"
-          uv run pip-audit --requirement "${{ runner.temp }}/complete.txt"
+      - name: Retain unfiltered dependency reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-audits
+          path: ${{ runner.temp }}/audit/*.json
+          if-no-files-found: error
 
   qualify:
+    needs: classify
+    if: needs.classify.outputs.docs_only == 'false'
     name: Qualify (${{ matrix.os }}, Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.12", "3.13", "3.14", "3.15"]
+      matrix: >-
+        ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'push') &&
+        '{"os":["ubuntu-latest"],"python-version":["3.12","3.15"]}' ||
+        '{"os":["ubuntu-latest","windows-latest","macos-latest"],"python-version":["3.12","3.13","3.14","3.15"]}') }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -121,22 +163,20 @@ jobs:
       - name: Run tests
         run: uv run --python python pytest tests/ -q
 
-      - name: Run ty check
-        run: >-
-          uv run --python python
-          ty check --python-version ${{ matrix.python-version }}
-
-      - name: Build package
+      - if: github.event_name == 'workflow_dispatch'
+        name: Build package
         run: uv build --python python
 
-      - name: Install built wheel
+      - if: github.event_name == 'workflow_dispatch'
+        name: Install built wheel
         shell: bash
         run: |
           uv venv --python python .artifact-venv
           wheel="$(find dist -name '*.whl' -print -quit)"
           uv pip install --python .artifact-venv "$wheel"
 
-      - name: Import built wheel
+      - if: github.event_name == 'workflow_dispatch'
+        name: Import built wheel
         run: uv run --python .artifact-venv --no-project python -c "import ml4t.specs"
 
   build:
@@ -186,3 +226,27 @@ jobs:
         with:
           name: dist
           path: dist/
+
+  decision:
+    name: CI decision
+    if: always()
+    needs: [classify, documentation, lint, typecheck, security, qualify, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ml4t/ecosystem
+          ref: 19a357686bb16cd8b1c2ec7366582f5d47136f57
+          path: .ecosystem
+          persist-credentials: false
+
+      - name: Verify required and skipped jobs
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          DOCS_ONLY: ${{ needs.classify.outputs.docs_only }}
+        run: |
+          case "$DOCS_ONLY" in
+            true) python3 .ecosystem/scripts/ci_policy.py gate --required classify documentation --skipped lint typecheck security qualify build ;;
+            false) python3 .ecosystem/scripts/ci_policy.py gate --required classify documentation lint typecheck security qualify build ;;
+            *) exit 1 ;;
+          esac
