@@ -272,7 +272,14 @@ def test_workflows_enforce_documented_release_and_docs_contracts() -> None:
         "post-publication",
         "recovery",
     } == set(release["jobs"])
-    assert "pull_request" in docs["on"]
+    ci = yaml.load(
+        (REPOSITORY_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    assert "pull_request" in ci["on"]
+    assert "workflow_call" in docs["on"]
+    assert ci["jobs"]["documentation"]["uses"] == "./.github/workflows/docs.yml"
+    assert "documentation" in ci["jobs"]["decision"]["needs"]
     assert docs["concurrency"]["cancel-in-progress"] == "true"
 
     candidate_name = "release-candidate-${{ needs.preflight.outputs.commit }}"
