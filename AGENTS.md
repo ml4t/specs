@@ -23,14 +23,15 @@ validation behavior, and serialized representations are public compatibility sur
 | `src/ml4t/specs/lifecycle.py` | Versioned lifecycle phases, events, and causal validation |
 | `src/ml4t/specs/intents.py` | Targets, child orders, execution policies, and position rules |
 | `src/ml4t/specs/instruments.py` | Instrument identity, economic units and bound target verification |
+| `src/ml4t/specs/sizing.py` | Signed order quantities from verified targets and supplied account inputs |
 | `src/ml4t/specs/io.py` | YAML and JSON payload reading and writing |
 | `tests/fixtures/` | Canonical serialized compatibility fixtures |
 | `docs/contracts.md` | Contract semantics and cross-library responsibilities |
 
 ## Contract constraints
 
-- Keep specifications independent of engine implementations. Backtest and Live own runtime
-  behavior; Specs owns the values they exchange.
+- Keep specifications independent of engines. Specs owns portable values and pure target sizing.
+  Backtest and Live own valuation, event eligibility, order admission and execution.
 - Use versioned, serializable values for cross-library behavior.
 - Export supported contract types from `ml4t.specs`.
 - Preserve compatible payloads. When compatibility cannot be maintained, add a new contract version,

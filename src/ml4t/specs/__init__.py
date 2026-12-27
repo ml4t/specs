@@ -84,6 +84,7 @@ from .market_data import (
     MarketDataSpec,
     TimestampSemantics,
 )
+from .sizing import size_target_orders
 from .time import (
     UNSET_CALENDAR,
     BarGridAnchor,
@@ -173,6 +174,7 @@ __all__ = [
     "read_spec_payload",
     "require_historical_strategy_compatibility",
     "serialize_artifact_value",
+    "size_target_orders",
     "validate_child_against_policy",
     "validate_child_lineage",
     "validate_event_against_phase",

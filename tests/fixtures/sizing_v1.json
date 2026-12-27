@@ -1,0 +1,35 @@
+{
+  "as_of": "2026-08-10T13:30:00+00:00",
+  "equity": 100000,
+  "cash": 100000,
+  "policy": {
+    "policy_id": "opening",
+    "market_fill_phase": "opening_auction",
+    "opening_auction": "client",
+    "close_auction": "disabled",
+    "limit": "disabled",
+    "stop": "disabled",
+    "stop_limit": "disabled",
+    "trailing": "disabled",
+    "contingent": "disabled",
+    "fee_bps": 0,
+    "slippage_bps": 0,
+    "spread_bps": 0,
+    "impact_bps": 0,
+    "latency_ms": 0,
+    "liquidity_fraction": 1,
+    "allow_partial_fills": true,
+    "bar_path": "reject_ambiguous"
+  },
+  "futures": {
+    "target": "bound_target_v1.json",
+    "prices": {"MESU26": 5000, "MESZ26": 5000},
+    "orders": {"MESU26": -2, "MESZ26": 2}
+  },
+  "stocks": {
+    "prices": {"QQQ": 100, "SPY": 100},
+    "weights": {"QQQ": 0.1005, "SPY": 0.1007},
+    "keep_cash": {"QQQ": 100, "SPY": 100},
+    "largest_remainder": {"QQQ": 100, "SPY": 101}
+  }
+}
