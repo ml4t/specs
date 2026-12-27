@@ -129,6 +129,59 @@ Use the immutable bindings from the verified decision. Persist the complete enve
 the order journal and check it again on restart. Stop for reconciliation if a mapping changes.
 Installing Specs alone leaves existing Backtest and Live execution behavior unchanged.
 
+### Sizing opening orders
+
+After catalog verification, `size_target_orders` converts a bound pre-open target into signed
+order quantities keyed by asset. Positive values buy, negative values sell. Unchanged assets
+are absent. Supply the complete decision, with an explicit holding for each asset, including
+zero when flat. Use the account currency for every instrument, cost and account input.
+
+```python
+from ml4t.specs import size_target_orders
+
+orders = size_target_orders(
+    bound,
+    equity=100_000,
+    cash=100_000,
+    holdings={"MESU26": 0, "MESZ26": 0},
+    prices={"MESU26": (5000, observed_at), "MESZ26": (5000, observed_at)},
+    as_of=clock_utc,
+    policy=execution_policy,
+)
+```
+
+For weights of -50% and +50%, multiplier five and zero costs, the result is
+`{"MESU26": -2.0, "MESZ26": 2.0}`. Unit shares at the same price give -10 and +10.
+
+By default, each price must be available by the strategy's information cutoff. For an
+already registered decision sized at the observed open, the runtime can pass
+`opening_session=verified_session` with `opening_auction="client"`. First verify the
+opening event, its session, the clock and quote freshness. Supply the opening snapshot
+with prices known by `as_of`. The strategy still sees only prior information at
+`pre_open`. Broker-native auctions require prior prices. Both paths require regular
+session support and matching lifecycle versions.
+
+- Weights use supplied equity after the larger of the target and runtime cash buffers.
+  Positive weight increases reserve costs on the buy quantity, including short covers.
+  Reductions and short targets use unadjusted exposure. Quantity targets specify positions
+  directly in shares or contracts.
+- Fee, spread, slippage and impact basis points apply to traded notional. An optional
+  pure `estimate_cost(asset, signed_quantity)` may raise the reserve. Return total
+  nonnegative costs, nondecreasing with buy size. For custom costs, the fraction of a
+  lot is the share of the gap between adjacent executable totals the budget covers.
+- Round positions in units of `quantity_increment` before subtracting holdings.
+  `nearest` breaks ties away from zero and can exceed a target allocation. Use
+  `toward_zero` to truncate. Either `rounding="none"` or `residual="reject"` requires
+  an exact multiple. Off-grid holdings invalidate the decision.
+- `keep_cash` leaves residuals unallocated. `largest_remainder` requires long-only
+  holdings and weights, whole-unit increments and `toward_zero`. Consider one extra lot
+  per asset in descending fractional order, breaking ties by asset name. Each extra lot
+  must fit the unspent allocation and buffered cash after costs. Equity trims release
+  proceeds. Futures change cash only through costs in this calculation.
+
+Cash limits extra lots only. Runtimes must check the entire resulting batch for buying
+power, collateral, market eligibility and venue limits before changing state or sending orders.
+
 ## Position rules
 
 PositionRulePolicy defines portable exit behavior. PositionRuleState persists stateful rule progress
