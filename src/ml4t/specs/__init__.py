@@ -9,6 +9,7 @@ from .base import (
     serialize_artifact_value,
 )
 from .execution_trace import ExecutionFill
+from .instruments import BoundTargetIntent, InstrumentBinding
 from .intents import (
     AssetTarget,
     BarPathPolicy,
@@ -104,6 +105,7 @@ __all__ = [
     "BarGridAnchor",
     "BarLabel",
     "BarPayload",
+    "BoundTargetIntent",
     "CallbackCardinality",
     "CallbackExceptionSemantics",
     "CalendarUnset",
@@ -122,6 +124,7 @@ __all__ = [
     "GapEvidence",
     "HistoricalStrategyCompatibilityError",
     "InformationField",
+    "InstrumentBinding",
     "IntentComparison",
     "IntentReason",
     "LIFECYCLE_V1",

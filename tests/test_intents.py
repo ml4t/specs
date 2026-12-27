@@ -11,6 +11,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+import ml4t.specs as specs
 from ml4t.specs import (
     AssetTarget,
     BarPathPolicy,
@@ -2158,3 +2159,154 @@ def test_child_lineage_validation() -> None:
     )
     with pytest.raises(ValueError, match="precedes"):
         validate_child_lineage(close_target, market_event_child)
+
+
+def bound_payload() -> dict[str, Any]:
+    return json.loads(FIXTURE_PATH.with_name("bound_target_v1.json").read_text())
+
+
+def test_two_expiries_survive_replay_without_downgrade_to_a_symbol_only_target():
+    raw = bound_payload()
+    with pytest.raises(ValueError, match="missing required fields"):
+        CanonicalTargetIntent.from_mapping(raw)
+    bound = specs.BoundTargetIntent.from_mapping(raw)
+    assert json.loads(json.dumps(bound.to_dict())) == raw
+    assert [(b.asset, b.instrument_id, b.expiry, b.quantity_unit) for b in bound.bindings] == [
+        ("MESU26", "catalog-71", date(2026, 9, 18), "contracts"),
+        ("MESZ26", "catalog-72", date(2026, 12, 18), "contracts"),
+    ]
+
+
+def test_binding_snapshot_cannot_change_with_input_order_or_mutation():
+    raw = bound_payload()
+    raw["bindings"].reverse()
+    restored = specs.BoundTargetIntent.from_mapping(raw)
+    raw["bindings"][0]["multiplier"] = 1
+    assert restored.to_dict() == bound_payload()
+    with pytest.raises(TypeError, match="CanonicalTargetIntent"):
+        specs.BoundTargetIntent(raw["intent"], restored.bindings)
+    with pytest.raises(TypeError, match="InstrumentBinding"):
+        specs.BoundTargetIntent(restored.intent, raw["bindings"])
+
+
+def test_missing_duplicate_or_extra_binding_cannot_pass_batch_preflight():
+    raw = bound_payload()
+    september, december = raw["bindings"]
+    for bindings in ([september], [september, september], [september, december, december]):
+        with pytest.raises(ValueError, match="exactly one binding"):
+            specs.BoundTargetIntent.from_mapping({**raw, "bindings": bindings})
+
+
+@pytest.mark.parametrize(
+    ("change", "error", "message"),
+    [
+        ({"instrument_id": "catalog-71"}, ValueError, "instrument_id"),
+        ({"expiry": "2026-09-18"}, ValueError, "duplicate futures delivery"),
+        ({"expiry": "2026-08-09"}, ValueError, "expired"),
+        ({"expiry": None}, ValueError, "dated expiry"),
+        ({"root": ""}, ValueError, "root"),
+        ({"currency": "?"}, ValueError, "currency"),
+        ({"instrument_type": "continuous"}, ValueError, "instrument_type"),
+        ({"instrument_type": "root"}, ValueError, "instrument_type"),
+        ({"instrument_type": "equity"}, ValueError, "equity"),
+        ({"instrument_type": "option"}, ValueError, "instrument_type"),
+        ({"tick_size": 0}, ValueError, "tick_size"),
+        ({"quantity_increment": 0.5}, ValueError, "whole contracts"),
+        ({"multiplier": math.inf}, ValueError, "multiplier"),
+        ({"multiplier": True}, TypeError, "multiplier"),
+        ({"venue_contract_id": 123}, TypeError, "venue_contract_id"),
+        ({"available_at": DECISION_TIME.isoformat()}, ValueError, "information_cutoff"),
+        ({"available_at": "2026-07-01T00:00:00"}, ValueError, "UTC"),
+    ],
+)
+def test_invalid_second_leg_rejects_entire_decision(change, error, message):
+    raw = bound_payload()
+    raw["bindings"][1].update(change)
+    with pytest.raises(error, match=message):
+        specs.BoundTargetIntent.from_mapping(raw)
+
+
+def test_bound_payload_cannot_hide_extra_terms_or_use_unknown_version():
+    raw = bound_payload()
+    with pytest.raises(ValueError, match="bindings"):
+        specs.BoundTargetIntent.from_mapping(raw["intent"])
+    for version in (True, 2):
+        with pytest.raises(ValueError, match="version"):
+            specs.BoundTargetIntent.from_mapping({**raw, "version": version})
+    with pytest.raises(TypeError, match="bindings"):
+        specs.BoundTargetIntent.from_mapping({**raw, "bindings": {}})
+    raw["intent"]["targets"][0]["multiplier"] = 10
+    with pytest.raises(ValueError, match="additional terms"):
+        specs.BoundTargetIntent.from_mapping(raw)
+
+
+def test_stock_legacy_payload_survives_binding_and_fractional_unit_replay():
+    raw = json.loads(FIXTURE_PATH.read_text())["target"]
+    stock = specs.InstrumentBinding(
+        asset="SPY",
+        instrument_id="catalog-1",
+        instrument_type="equity",
+        exchange="ARCX",
+        multiplier=1,
+        currency="USD",
+        tick_size=0.01,
+        quantity_increment=0.001,
+        available_at=DECISION_TIME - timedelta(days=8),
+    )
+    bound = specs.BoundTargetIntent(CanonicalTargetIntent.from_mapping(raw), (stock,))
+    saved = bound.to_dict()
+    assert saved["intent"] == raw
+    restored = specs.BoundTargetIntent.from_mapping(saved)
+    assert restored.bindings[0].quantity_unit == "shares"
+    assert restored.bindings[0].quantity_increment == 0.001
+    with pytest.raises(ValueError, match="equity"):
+        replace(stock, multiplier=2)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"instrument_id": "reassigned"},
+        {"expiry": date(2027, 3, 19)},
+        {"root": "ES"},
+        {"multiplier": 50},
+        {"currency": "CAD"},
+        {"tick_size": 0.5},
+        {"quantity_increment": 2},
+        {"exchange": "CBOT"},
+        {"available_at": DECISION_TIME + timedelta(seconds=1)},
+        None,
+    ],
+)
+def test_replay_rejects_missing_or_conflicting_second_leg_before_returning(change):
+    saved = bound_payload()
+    bound = specs.BoundTargetIntent.from_mapping(saved)
+    first, last = bound.bindings
+    eligible = {first.asset: first}
+    if change is not None:
+        eligible[last.asset] = replace(last, **change)
+    before = eligible.copy()
+    with pytest.raises(ValueError, match="MESZ26"):
+        bound.validate_against(eligible, as_of=DECISION_TIME, session=date(2026, 8, 10))
+    assert eligible == before
+    assert bound.to_dict() == saved
+
+
+def test_replay_uses_current_session_and_catalog_cutoff_across_nonconsecutive_dates():
+    bound = specs.BoundTargetIntent.from_mapping(bound_payload())
+    refreshed = {b.asset: replace(b, available_at=DECISION_TIME) for b in bound.bindings}
+    session = date(2026, 8, 10)
+    bound.validate_against(refreshed, as_of=DECISION_TIME, session=session)
+    bound.validate_against(refreshed, as_of=DECISION_TIME, session=DECISION_TIME.date())
+    with pytest.raises(ValueError, match="precedes"):
+        bound.validate_against(
+            refreshed, as_of=DECISION_TIME - timedelta(seconds=1), session=session
+        )
+    with pytest.raises(TypeError, match="session"):
+        bound.validate_against(refreshed, as_of=DECISION_TIME, session=DECISION_TIME)
+    with pytest.raises(ValueError, match="passed"):
+        bound.validate_against(
+            refreshed, as_of=datetime(2026, 12, 21, tzinfo=UTC), session=date(2026, 12, 21)
+        )
+    with pytest.raises(ValueError, match="stale"):
+        bound.validate_against(refreshed, as_of=datetime(2026, 12, 21, tzinfo=UTC), session=session)
