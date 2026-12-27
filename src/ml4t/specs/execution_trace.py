@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from ._validation import finite, non_empty, require_fields, utc
+from .instruments import InstrumentBinding
 from .intents import OrderSide
 
 
@@ -32,11 +33,19 @@ class ExecutionFill:
     fee_currency: str | None = None
     currency: str | None = None
     multiplier: float | None = None
+    instrument_id: str | None = None
 
     def __post_init__(self) -> None:
         for name in ("order_id", "asset"):
             object.__setattr__(self, name, non_empty(getattr(self, name), name))
-        for name in ("execution_id", "venue_order_id", "venue", "fee_currency", "currency"):
+        for name in (
+            "execution_id",
+            "venue_order_id",
+            "venue",
+            "fee_currency",
+            "currency",
+            "instrument_id",
+        ):
             if (value := getattr(self, name)) is not None:
                 object.__setattr__(self, name, non_empty(value, name))
         object.__setattr__(self, "side", OrderSide(self.side))
@@ -52,6 +61,15 @@ class ExecutionFill:
         for name in ("executed_at", "received_at"):
             if (stamp := getattr(self, name)) is not None:
                 object.__setattr__(self, name, utc(stamp, name))
+
+    def validate_instrument(self, binding: InstrumentBinding) -> None:
+        """Require instrument lineage and reconcile any observed economic terms."""
+        if self.asset != binding.asset or self.instrument_id != binding.instrument_id:
+            raise ValueError("fill identity conflicts with instrument binding")
+        if self.currency is not None and self.currency != binding.currency:
+            raise ValueError("fill currency conflicts with instrument binding")
+        if self.multiplier is not None and self.multiplier != binding.multiplier:
+            raise ValueError("fill multiplier conflicts with instrument binding")
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-compatible representation."""
@@ -70,6 +88,7 @@ class ExecutionFill:
             "fee_currency": self.fee_currency,
             "currency": self.currency,
             "multiplier": self.multiplier,
+            **({"instrument_id": self.instrument_id} if self.instrument_id is not None else {}),
         }
 
     @classmethod
@@ -92,6 +111,7 @@ class ExecutionFill:
             fee_currency=_optional_string(data, "fee_currency"),
             currency=_optional_string(data, "currency"),
             multiplier=_optional_number(data, "multiplier"),
+            instrument_id=_optional_string(data, "instrument_id"),
         )
 
 

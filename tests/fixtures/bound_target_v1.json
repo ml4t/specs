@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "intent": {
+    "cash_buffer": 0.0,
+    "decision_time": "2026-08-08T13:00:00+00:00",
+    "effective_phase": "pre_open",
+    "effective_session": "2026-08-10",
+    "idempotency_key": "target-key",
+    "information_cutoff": "2026-08-08T12:59:59+00:00",
+    "intent_id": "target-1",
+    "lifecycle_version": "1",
+    "measure": "weight",
+    "position_rule_policy_id": null,
+    "reason": "rebalance",
+    "residual": "keep_cash",
+    "rounding": "toward_zero",
+    "targets": [
+      {"asset": "MESU26", "measure": "weight", "value": -0.5},
+      {"asset": "MESZ26", "measure": "weight", "value": 0.5}
+    ]
+  },
+  "bindings": [
+    {
+      "asset": "MESU26",
+      "instrument_id": "catalog-71",
+      "instrument_type": "future",
+      "exchange": "CME",
+      "root": "MES",
+      "expiry": "2026-09-18",
+      "currency": "USD",
+      "multiplier": 5.0,
+      "tick_size": 0.25,
+      "quantity_increment": 1.0,
+      "available_at": "2026-07-01T00:00:00+00:00"
+    },
+    {
+      "asset": "MESZ26",
+      "instrument_id": "catalog-72",
+      "instrument_type": "future",
+      "exchange": "CME",
+      "root": "MES",
+      "expiry": "2026-12-18",
+      "currency": "USD",
+      "multiplier": 5.0,
+      "tick_size": 0.25,
+      "quantity_increment": 1.0,
+      "available_at": "2026-08-08T12:59:59+00:00"
+    }
+  ]
+}

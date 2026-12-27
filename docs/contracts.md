@@ -88,6 +88,47 @@ CanonicalTargetIntent records the strategy decision. CanonicalChildOrderIntent r
 derived from it, including session lineage and fill eligibility. ExecutionPolicy records the
 assumptions required to execute those orders.
 
+### Binding a target to tradable instruments
+
+Use `BoundTargetIntent(intent, bindings)` when exchanging a decision that depends on instrument
+terms. Version 1 nests the existing canonical intent under `intent` alongside `bindings`. A legacy
+reader looking for top-level targets fails before it can discard those terms. Keep existing
+stock-only payloads unchanged where the runtime already verifies the stock universe. Upgrade
+readers before writing bound decisions. Never unwrap a bound payload as a compatibility fallback.
+
+Each `InstrumentBinding` maps one strategy asset key to a stable catalog `instrument_id`.
+Resolve the active listing using the catalog's dated identity and availability records.
+Use the catalog's stable ID, with its namespace if necessary. Keep broker contract IDs in a
+separate verified venue mapping. One ID cannot name multiple legs. Two futures on the same
+exchange and root must have distinct expiry dates. Resolve continuous series and roots to
+individual contracts before creating a target.
+
+| Term | Meaning |
+|---|---|
+| `instrument_type` | `equity` uses shares with multiplier 1. `future` uses contracts and requires a root and expiry session date. |
+| `multiplier` | Value in `currency` of a one-point price change for one share or contract. Normalize prices, multiplier and tick together before binding. |
+| `tick_size`, `quantity_increment` | Price step and minimum quantity step in the stated units. Futures increments are whole contracts. |
+| `available_at` | UTC instant when the terms became known. The producer's observation must precede or equal the intent's information cutoff. |
+
+Before registering, processing or recovering a decision, supply a fresh catalog of independently
+verified instruments the runtime supports for the effective session. Exclude unsupported currency,
+account, venue or instrument combinations. Check the whole batch before updating any order,
+position, cash balance or saved strategy state.
+
+```python
+from ml4t.specs import BoundTargetIntent
+
+bound = BoundTargetIntent.from_mapping(saved_payload)
+bound.validate_against(eligible_by_asset, as_of=clock_utc, session=current_session)
+```
+
+Only the observations' availability times may differ. The consumer's observation must be known
+by `as_of`. A future effective session permits staging only. The runtime enforces the execution
+phase, session calendar, trading cutoffs, causal prices, sizing policy, risk and collateral.
+Use the immutable bindings from the verified decision. Persist the complete envelope alongside
+the order journal and check it again on restart. Stop for reconciliation if a mapping changes.
+Installing Specs alone leaves existing Backtest and Live execution behavior unchanged.
+
 ## Position rules
 
 PositionRulePolicy defines portable exit behavior. PositionRuleState persists stateful rule progress
@@ -104,3 +145,8 @@ execution IDs. Deduplicate by execution identity within the run and venue.
 Keep venue execution time and local receipt time separate. Fees, fee currency,
 quote currency, and contract multiplier remain absent when the producer cannot
 establish them. A cumulative order status is a reconciliation record.
+
+When a fill can be linked to a verified binding, retain its `instrument_id` and call
+`fill.validate_instrument(binding)` to compare the asset, identity and any reported currency or
+multiplier. Keep missing provider evidence absent. The order journal links the fill to its
+original decision, including the exact economic terms used for that order.
